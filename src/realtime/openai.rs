@@ -10,6 +10,7 @@ use web_sys::{CloseEvent, ErrorEvent, Event, MessageEvent, WebSocket};
 use crate::realtime::protocol::{ClientEvent, ServerEvent, RealtimeClient};
 
 const MAX_EVENT_QUEUE: usize = 1000;
+pub const TENSVODE_LOCAL_WS_URL: &str = "ws://127.0.0.1:18080/v1/realtime";
 
 struct ClientState {
     events: VecDeque<ServerEvent>,
@@ -46,6 +47,22 @@ impl OpenAiRealtimeClient {
             _on_error: None,
             _on_close: None,
         }
+    }
+
+    /// Create a client targeting a local Tensvode (`tv serve --enable-ws`) instance.
+    pub fn tensvode_local(model: impl Into<String>) -> Self {
+        Self::with_config("", model)
+    }
+
+    /// Connect to a local or custom Tensvode `/v1/realtime` WebSocket endpoint.
+    pub fn connect_tensvode(&mut self, endpoint: Option<&str>) -> Result<(), JsValue> {
+        let base = endpoint.unwrap_or(TENSVODE_LOCAL_WS_URL).trim_end_matches('/');
+        let url = if base.contains('?') {
+            base.to_string()
+        } else {
+            format!("{base}?model={}", self.model)
+        };
+        self.connect(&url)
     }
 
     pub fn set_api_key(&mut self, api_key: impl Into<String>) {

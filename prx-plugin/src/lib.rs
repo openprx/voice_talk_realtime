@@ -47,21 +47,27 @@ struct VoiceSessionRequest {
     instructions: Option<String>,
     #[serde(default)]
     turn_detection: Option<String>,
+    #[serde(default)]
+    endpoint: Option<String>,
 }
 
 // ── Constants ───────────────────────────────────────────────────────
 
 const OPENAI_WS_URL: &str = "wss://api.openai.com/v1/realtime";
 const XAI_WS_URL: &str = "wss://api.x.ai/v1/realtime";
+const TENSVODE_WS_URL: &str = "ws://127.0.0.1:18080/v1/realtime";
 
 const OPENAI_DEFAULT_MODEL: &str = "gpt-4o-realtime-preview-2024-12-17";
 const XAI_DEFAULT_MODEL: &str = "grok-3-fast-realtime";
+const TENSVODE_DEFAULT_MODEL: &str = "local-model";
 
 const OPENAI_DEFAULT_VOICE: &str = "verse";
 const XAI_DEFAULT_VOICE: &str = "eve";
+const TENSVODE_DEFAULT_VOICE: &str = "local";
 
 const OPENAI_VOICES: &[&str] = &["alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse"];
 const XAI_VOICES: &[&str] = &["eve", "ara", "rex", "sal", "leo"];
+const TENSVODE_VOICES: &[&str] = &["local", "default"];
 
 /// Length of the last returned string (for host-side ptr+len reads).
 static mut LAST_RESULT_LEN: usize = 0;
@@ -81,17 +87,18 @@ pub extern "C" fn describe() -> *mut u8 {
     let spec = PluginSpec {
         name: "voice-talk-realtime",
         version: "0.1.0",
-        description: "Real-time voice conversation via OpenAI and xAI Realtime APIs",
+        description: "Real-time voice conversation via OpenAI, xAI, and local Tensvode Realtime APIs",
         capabilities: vec!["audio", "realtime", "tools"],
         tools: vec![ToolSpec {
             name: "voice_session",
             description: "Create a real-time voice session configuration",
             parameters: vec![
-                ToolParam { name: "provider", param_type: "string", required: true, description: "Provider: 'openai' or 'xai'" },
+                ToolParam { name: "provider", param_type: "string", required: true, description: "Provider: 'openai', 'xai', or 'tensvode'" },
                 ToolParam { name: "voice", param_type: "string", required: false, description: "Voice name" },
                 ToolParam { name: "model", param_type: "string", required: false, description: "Model override" },
                 ToolParam { name: "instructions", param_type: "string", required: false, description: "System instructions" },
                 ToolParam { name: "turn_detection", param_type: "string", required: false, description: "'server_vad' or 'none'" },
+                ToolParam { name: "endpoint", param_type: "string", required: false, description: "Optional WebSocket URL override for 'tensvode'" },
             ],
         }],
     };
@@ -232,8 +239,15 @@ fn execute_voice_session(params: Value) -> *mut u8 {
             XAI_VOICES,
             "subprotocol",  // xai-client-secret.<token>
         ),
+        "tensvode" => (
+            TENSVODE_WS_URL,
+            TENSVODE_DEFAULT_MODEL,
+            TENSVODE_DEFAULT_VOICE,
+            TENSVODE_VOICES,
+            "optional_bearer",
+        ),
         _ => return string_to_ptr(error_json(&format!(
-            "unsupported provider '{}'. Use 'openai' or 'xai'", provider
+            "unsupported provider '{}'. Use 'openai', 'xai', or 'tensvode'", provider
         ))),
     };
 
@@ -254,6 +268,10 @@ fn execute_voice_session(params: Value) -> *mut u8 {
     let connection_url = match provider.as_str() {
         "openai" => format!("{}?model={}", ws_url, model),
         "xai" => ws_url.to_string(),  // xAI doesn't use URL params
+        "tensvode" => {
+            let base = req.endpoint.as_deref().unwrap_or(ws_url).trim_end_matches('/');
+            format!("{}?model={}", base, model)
+        }
         _ => ws_url.to_string(),
     };
 

@@ -18,6 +18,7 @@
         <select id="provider">
           <option value="openai">OpenAI</option>
           <option value="xai">xAI (Grok)</option>
+          <option value="tensvode">Tensvode Local (tv serve)</option>
         </select>
       </div>
       <div class="row">
@@ -77,10 +78,12 @@
     const VOICES = {
       openai: ['alloy', 'echo', 'shimmer', 'ash', 'coral', 'sage', 'ballad', 'verse'],
       xai: ['eve', 'ara', 'rex', 'sal', 'leo'],
+      tensvode: ['local'],
     };
     const MODELS = {
       openai: 'gpt-4o-realtime-preview-2024-12-17',
       xai: 'grok-3-fast-realtime',
+      tensvode: 'local-model',
     };
 
     const $ = id => document.getElementById(id);
@@ -137,7 +140,7 @@
       const model = modelEl.value.trim();
       const voice = voiceEl.value;
 
-      if (!apiKey) { alert('Please enter an API key'); return; }
+      if (!apiKey && provider !== 'tensvode') { alert('Please enter an API key'); return; }
 
       btnConnect.disabled = true;
       setStatus(false, 'Connecting...');
@@ -154,6 +157,9 @@
         if (provider === 'openai') {
           url = `wss://api.openai.com/v1/realtime?model=${encodeURIComponent(model)}`;
           protocols = ['realtime', `openai-insecure-api-key.${apiKey}`, 'openai-beta.realtime-v1'];
+        } else if (provider === 'tensvode') {
+          url = `ws://127.0.0.1:18080/v1/realtime?model=${encodeURIComponent(model)}`;
+          protocols = apiKey ? ['realtime', `openai-insecure-api-key.${apiKey}`] : ['realtime'];
         } else {
           url = 'wss://api.x.ai/v1/realtime';
           protocols = ['realtime', `xai-client-secret.${apiKey}`];

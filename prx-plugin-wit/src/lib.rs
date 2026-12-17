@@ -14,15 +14,19 @@ mod bindings;
 
 const OPENAI_WS_URL: &str = "wss://api.openai.com/v1/realtime";
 const XAI_WS_URL: &str = "wss://api.x.ai/v1/realtime";
+const TENSVODE_WS_URL: &str = "ws://127.0.0.1:18080/v1/realtime";
 
 const OPENAI_DEFAULT_MODEL: &str = "gpt-4o-realtime-preview-2024-12-17";
 const XAI_DEFAULT_MODEL: &str = "grok-3-fast-realtime";
+const TENSVODE_DEFAULT_MODEL: &str = "local-model";
 
 const OPENAI_DEFAULT_VOICE: &str = "verse";
 const XAI_DEFAULT_VOICE: &str = "eve";
+const TENSVODE_DEFAULT_VOICE: &str = "local";
 
 const OPENAI_VOICES: &[&str] = &["alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse"];
 const XAI_VOICES: &[&str] = &["eve", "ara", "rex", "sal", "leo"];
+const TENSVODE_VOICES: &[&str] = &["local", "default"];
 
 // ── Request type ────────────────────────────────────────────────────
 
@@ -37,6 +41,8 @@ struct VoiceSessionRequest {
     instructions: Option<String>,
     #[serde(default)]
     turn_detection: Option<String>,
+    #[serde(default)]
+    endpoint: Option<String>,
 }
 
 // ── Plugin implementation ───────────────────────────────────────────
@@ -49,19 +55,19 @@ impl VoiceRealtimeTool {
             name: "voice_session".to_string(),
             description: "Create a real-time voice session configuration. Returns WebSocket \
                           URL, auth method, session config, and available voices for the \
-                          specified provider (OpenAI or xAI)."
+                          specified provider (OpenAI, xAI, or local Tensvode)."
                 .to_string(),
             parameters_schema: r#"{
   "type": "object",
   "properties": {
     "provider": {
       "type": "string",
-      "enum": ["openai", "xai"],
-      "description": "Provider: 'openai' or 'xai'"
+      "enum": ["openai", "xai", "tensvode"],
+      "description": "Provider: 'openai', 'xai', or 'tensvode'"
     },
     "voice": {
       "type": "string",
-      "description": "Voice name. OpenAI: alloy/ash/ballad/coral/echo/sage/shimmer/verse. xAI: eve/ara/rex/sal/leo"
+      "description": "Voice name. OpenAI: alloy/ash/ballad/coral/echo/sage/shimmer/verse. xAI: eve/ara/rex/sal/leo. Tensvode: local/default"
     },
     "model": {
       "type": "string",
@@ -75,6 +81,10 @@ impl VoiceRealtimeTool {
       "type": "string",
       "enum": ["server_vad", "none"],
       "description": "Turn detection mode: 'server_vad' (auto) or 'none' (push-to-talk)"
+    },
+    "endpoint": {
+      "type": "string",
+      "description": "Optional WebSocket URL override for local/LAN Tensvode (default ws://127.0.0.1:18080/v1/realtime)"
     }
   },
   "required": ["provider"]
@@ -94,7 +104,8 @@ impl VoiceRealtimeTool {
         let (ws_url, default_model, default_voice, valid_voices, auth_method) = match provider.as_str() {
             "openai" => (OPENAI_WS_URL, OPENAI_DEFAULT_MODEL, OPENAI_DEFAULT_VOICE, OPENAI_VOICES, "header"),
             "xai" => (XAI_WS_URL, XAI_DEFAULT_MODEL, XAI_DEFAULT_VOICE, XAI_VOICES, "subprotocol"),
-            _ => return PluginResult::err(format!("Unsupported provider '{}'. Use 'openai' or 'xai'", provider)),
+            "tensvode" => (TENSVODE_WS_URL, TENSVODE_DEFAULT_MODEL, TENSVODE_DEFAULT_VOICE, TENSVODE_VOICES, "optional_bearer"),
+            _ => return PluginResult::err(format!("Unsupported provider '{}'. Use 'openai', 'xai', or 'tensvode'", provider)),
         };
 
         let model = req.model.as_deref().unwrap_or(default_model);
@@ -111,6 +122,10 @@ impl VoiceRealtimeTool {
 
         let connection_url = match provider.as_str() {
             "openai" => format!("{}?model={}", ws_url, model),
+            "tensvode" => {
+                let base = req.endpoint.as_deref().unwrap_or(ws_url).trim_end_matches('/');
+                format!("{}?model={}", base, model)
+            }
             _ => ws_url.to_string(),
         };
 
@@ -137,6 +152,13 @@ impl VoiceRealtimeTool {
                 "turn_detection": td_value,
                 "tools": [{"type": "web_search"}, {"type": "x_search"}],
                 "input_audio_transcription": {"model": "grok-2-audio"}
+            }),
+            "tensvode" => json!({
+                "modalities": ["text"],
+                "voice": voice,
+                "instructions": instructions,
+                "enable_thinking": false,
+                "turn_detection": td_value
             }),
             _ => json!({}),
         };
@@ -224,6 +246,22 @@ mod tests {
         assert_eq!(v["provider"], "openai");
         assert!(v["connection"]["url"].as_str().unwrap().starts_with("wss://api.openai.com"));
         assert_eq!(v["connection"]["auth_method"], "header");
+    }
+
+    #[test]
+    fn tensvode_local_config() {
+        let r = VoiceRealtimeTool::execute_impl(
+            r#"{"provider":"tensvode","model":"gemma4","endpoint":"ws://127.0.0.1:18080/v1/realtime"}"#,
+        );
+        assert!(r.success, "error: {:?}", r.error);
+        let v: serde_json::Value = serde_json::from_str(&r.output).unwrap();
+        assert_eq!(v["provider"], "tensvode");
+        assert_eq!(
+            v["connection"]["url"],
+            "ws://127.0.0.1:18080/v1/realtime?model=gemma4"
+        );
+        assert_eq!(v["connection"]["auth_method"], "optional_bearer");
+        assert_eq!(v["session_config"]["enable_thinking"], false);
     }
 
     #[test]
